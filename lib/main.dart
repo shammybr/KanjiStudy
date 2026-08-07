@@ -1,4 +1,10 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_svg/flutter_svg.dart';
+import 'package:kanji/Services/arrow_painter.dart';
+import 'package:kanji/Services/kanji_parser.dart';
+import 'package:kanji/Services/user_drawing_canvas.dart';
+
 
 void main() {
   runApp(const MyApp());
@@ -53,8 +59,104 @@ class MyHomePage extends StatefulWidget {
   State<MyHomePage> createState() => _MyHomePageState();
 }
 
-class _MyHomePageState extends State<MyHomePage> {
-  int _counter = 0;
+class DrawingBoard extends StatelessWidget {
+final Size size;
+  final List<Offset?> points;
+  final GestureDragStartCallback onPanStart;
+  final GestureDragUpdateCallback onPanUpdate;
+  final GestureDragEndCallback onPanEnd;
+
+  const DrawingBoard({
+    super.key, 
+    required this.size,
+    required this.points,
+    required this.onPanStart,
+    required this.onPanUpdate,
+    required this.onPanEnd,
+  });
+
+ @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onPanStart: onPanStart,
+      onPanUpdate: onPanUpdate,
+      onPanEnd: onPanEnd,
+      child: Container(
+        width: size.width,
+        height: size.height,
+        color: Colors.white, 
+        child: ClipRect(
+          child: CustomPaint(
+            painter: UserDrawingCanvas(points: points),
+          ),
+        ),
+      ),
+    );
+  }
+
+}
+
+
+class _MyHomePageState extends State<MyHomePage> with SingleTickerProviderStateMixin {
+  final KanjiParser _parser = KanjiParser();
+  List<String> _strokes = [];
+  
+  double _svgWidth = 1024.0;
+  double _svgHeight = 1024.0;
+  List<Offset?> _points = [];
+
+  int _strokeNum = 0;
+
+  // 2. Define the animation variables
+  late AnimationController _animationController;
+  late Animation<double> _animation;
+
+  @override
+  void initState() {
+    super.initState();
+    
+    // 3. Initialize the controller (set to 1 second to match AnimCJK)
+    _animationController = AnimationController(
+      vsync: this,
+      duration: const Duration(seconds: 1),
+    );
+    
+    _animation = Tween<double>(begin: 0.0, end: 1.0).animate(_animationController)
+      ..addListener(() {
+        // Triggers a rebuild every frame so the CustomPaint updates
+        setState(() {}); 
+      });
+
+    _loadKanjiData();
+    _playAnimation();
+  }
+
+  @override
+  void dispose() {
+    _animationController.dispose();
+    super.dispose();
+  }
+
+  // 4. Create a function to trigger the playback
+  void _playAnimation() {
+    _animationController.repeat();
+  }
+  
+  void _clearBoard() {
+    setState(() {
+      _points.clear();
+    });
+  }
+
+  Future<void> _loadKanjiData() async {
+    final data = await _parser.loadAndParseKanji();
+
+    setState(() {
+      _strokes = data.strokes;
+      _svgWidth = data.width;
+      _svgHeight = data.height;
+    });
+  }
 
   void _incrementCounter() {
     setState(() {
@@ -63,30 +165,40 @@ class _MyHomePageState extends State<MyHomePage> {
       // so that the display can reflect the updated values. If we changed
       // _counter without calling setState(), then the build method would not be
       // called again, and so nothing would appear to happen.
-      _counter++;
+      _strokes.length;
+      _strokeNum = (_strokeNum + 1) % _strokes.length;
     });
   }
 
   @override
-  Widget build(BuildContext context) {
-    // This method is rerun every time setState is called, for instance as done
-    // by the _incrementCounter method above.
-    //
-    // The Flutter framework has been optimized to make rerunning build methods
-    // fast, so that you can just rebuild anything that needs updating rather
-    // than having to individually change instances of widgets.
-    return Scaffold(
-      appBar: AppBar(
-        // TRY THIS: Try changing the color here to a specific color (to
-        // Colors.amber, perhaps?) and trigger a hot reload to see the AppBar
-        // change color while the other colors stay the same.
-        backgroundColor: Theme.of(context).colorScheme.inversePrimary,
-        // Here we take the value from the MyHomePage object that was created by
-        // the App.build method, and use it to set our appbar title.
-        title: Text(widget.title),
-        centerTitle: true,
-      ),
-      body: Center(
+Widget build(BuildContext context) {
+    return Focus(
+      autofocus: true,
+      onKeyEvent: (FocusNode node, KeyEvent event) {
+        // Only trigger on the physical press down, not the release
+        if (event is KeyDownEvent) {
+          
+          // Check for a specific key
+          if (event.logicalKey == LogicalKeyboardKey.space) {
+            _incrementCounter();
+            return KeyEventResult.handled; // Tells Flutter you consumed the event
+          }
+          
+          // Example: Check for Enter key to validate stroke
+          if (event.logicalKey == LogicalKeyboardKey.enter) {
+            // _onStrokeComplete();
+            return KeyEventResult.handled;
+          }
+        }
+        return KeyEventResult.ignored; // Let other widgets handle it if not matched
+      },
+      child: Scaffold(
+        appBar: AppBar(
+          backgroundColor: Theme.of(context).colorScheme.inversePrimary,
+          title: Text(widget.title),
+          centerTitle: true,
+        ),
+        body: Center(
         // Center is a layout widget. It takes a single child and positions it
         // in the middle of the parent.
         child: Column(
@@ -109,7 +221,49 @@ class _MyHomePageState extends State<MyHomePage> {
               style: TextStyle(
               fontSize: 40.0, // Increase or decrease this number
             ),),
-            
+            const SizedBox(height: 20),
+
+          Stack(
+            alignment: Alignment.center,
+            children: [
+              SvgPicture.asset(
+                'assets/Kana/12383.svg',
+                height: 200.0, 
+                width: 200.0,
+                colorFilter: const ColorFilter.mode(
+                  Colors.grey,
+                  BlendMode.srcIn,
+                ),
+              ),
+              CustomPaint(
+                size: const Size(200.0, 200.0),
+                painter: ArrowPainter(
+                  originalSvgWidth: _svgWidth,
+                  originalSvgHeight: _svgHeight,
+                  // Draws the first stroke of the Kanji. Change to [1] or [2] for others.
+                  pathData: _strokes.isNotEmpty ? _strokes[_strokeNum] : "", 
+                  animationValue: _animation.value,
+                ),
+              ),
+
+
+
+            ],
+          ),
+
+          Column(
+            mainAxisAlignment: .center,
+            children: [
+              DrawingBoard(
+                size: const Size(300.0, 300.0),
+                points: _points,
+                onPanStart: (details) => setState(() => _points.add(details.localPosition)),
+                onPanUpdate: (details) => setState(() => _points.add(details.localPosition)),
+                onPanEnd: (details) => setState(() => _points.add(null)),
+              ),
+            ],)
+
+          
             // Text(
             //   '$_counter',
             //   style: Theme.of(context).textTheme.headlineMedium,
@@ -117,11 +271,28 @@ class _MyHomePageState extends State<MyHomePage> {
           ],
         ),
       ),
-      floatingActionButton: FloatingActionButton(
-        onPressed: _incrementCounter,
-        tooltip: 'Increment',
-        child: const Icon(Icons.add),
+      floatingActionButton: Row(
+        mainAxisAlignment: MainAxisAlignment.end,
+        children: [
+          FloatingActionButton(
+            onPressed: _clearBoard,
+            tooltip: 'Clear Drawing',
+            heroTag: 'clearBtn', 
+            child: const Icon(Icons.delete),
+          ),
+
+          const SizedBox(width: 16), // Adds spacing between the buttons
+          FloatingActionButton(
+            onPressed: _incrementCounter,
+            tooltip: 'Next Stroke',
+            heroTag: 'nextBtn', 
+            child: const Icon(Icons.arrow_forward),
+          ),
+        ],
+
       ),
+
+      )
     );
   }
 }
