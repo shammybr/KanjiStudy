@@ -1,0 +1,2 @@
+# KanjiStudy
+Kanji study app
